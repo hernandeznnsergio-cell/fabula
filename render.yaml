@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: fabula
+    runtime: python
+    plan: starter
+    numInstances: 1
+    buildCommand: echo "No external dependencies"
+    startCommand: python3 app.py
+    healthCheckPath: /
+    disk:
+      name: fabula-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: OWNER_EMAIL
+        sync: false
+      - key: APP_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "1"
+      - key: FABULA_DB
+        value: /var/data/fabula.sqlite3
+      - key: FABULA_UPLOADS
+        value: /var/data/uploads
