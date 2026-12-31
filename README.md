@@ -22,6 +22,14 @@ The `render.yaml` Blueprint configures one free Python web service and HTTPS-onl
 
 The repository and Render service still need to be created and linked by the account owner; this Blueprint only prepares the deployment configuration.
 
+## AdSense and PayPal preparation
+
+- AdSense configuration is inactive until `ADSENSE_CLIENT` and `ADSENSE_SLOT` are set in the server environment. Add these only after Google approves the public site.
+- PayPal Payouts uses `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, and `PAYPAL_ENVIRONMENT`. Keep credentials server-side and start with `sandbox`; the live execution endpoint refuses to run until `PAYPAL_ENVIRONMENT=live`.
+- Creators can save a PayPal email in the creator panel. The app does not mark that account verified, because PayPal verification and payout approval must happen outside the app.
+- Live payout execution is owner-only and requires an explicit confirmation flag. It creates one PayPal payout batch and records the provider batch ID while the batch is processing.
+- Google AdSense does not expose creator-level revenue through this app automatically. Import and reconcile approved revenue separately in `ad_revenue` before enabling payouts; never invent or estimate real transfer amounts.
+
 ## Prototype business rules
 
 - First view of an approved story per signed-in user and UTC day awards 10 non-cash coins. The seven-day calendar follows the server's UTC week and refreshes daily.

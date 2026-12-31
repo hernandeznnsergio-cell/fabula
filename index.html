@@ -83,6 +83,11 @@
         </div>
         <div class="keyword-row" id="keyword-tags" aria-label="Palabras clave populares"></div>
         <div class="story-grid" id="story-grid" aria-live="polite"></div>
+        <ins class="adsbygoogle fabula-ad-slot hidden"
+          style="display:block"
+          data-ad-format="auto"
+          data-full-width-responsive="true"
+          aria-label="Publicidad"></ins>
         <div class="empty-state hidden" id="empty-state">
           <span>✳</span>
           <h3 id="empty-title">Aún no hay historias publicadas</h3>
@@ -243,6 +248,15 @@
           </div>
           <div class="metric-grid" id="creator-metrics"></div>
           <div class="payout-callout"><span>REPARTO DEL CREADOR</span><strong>40%</strong><p>Los pagos se programan para el último día de cada mes.</p><small id="payout-date"></small></div>
+          <div class="payout-account">
+            <h4 class="dashboard-subtitle">Cuenta de cobro PayPal</h4>
+            <p class="dashboard-footnote">Esta dirección debe pertenecer a una cuenta verificada que recibió aprobación de PayPal.</p>
+            <form id="payout-account-form">
+              <label class="field-label" for="paypal-email">Correo de PayPal</label>
+              <input class="text-field" id="paypal-email" type="email" maxlength="254" required />
+              <button class="button button-secondary" type="submit">Guardar cuenta de cobro</button>
+            </form>
+          </div>
           <div class="payout-history" id="creator-payouts"></div>
           <h4 class="dashboard-subtitle">Tus historias</h4>
           <div class="creator-stories" id="creator-stories"></div>
@@ -254,6 +268,10 @@
         </section>
         <section class="dashboard-panel hidden" id="owner-panel" role="tabpanel">
           <div class="owner-notice"><strong>Revisión privada</strong><span>Solo una cuenta autenticada con rol de propietario puede aprobar o rechazar historias en el servidor.</span></div>
+          <div class="owner-payout-actions">
+            <button class="button button-secondary" id="run-payouts" type="button">Ejecutar pagos reales pendientes</button>
+            <small>Bloqueado en sandbox; requiere aprobación y confirmación explícita.</small>
+          </div>
           <div class="review-queue" id="review-queue"></div>
         </section>
       </div>

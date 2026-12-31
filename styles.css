@@ -221,6 +221,10 @@ kbd { border: 1px solid #383b34; border-radius: 3px; color: #777b72; font-family
 .payout-callout > strong { color: var(--acid); font-family: var(--serif); font-size: 29px; font-weight: 500; position: absolute; right: 15px; top: 10px; }
 .payout-callout p { color: #b1b5a8; font-size: 10px; margin: 8px 0 4px; }
 .payout-callout small { color: #838977; font-size: 9px; }
+.payout-account { border-top: 1px solid #30332b; margin-top: 14px; padding-top: 3px; }
+.payout-account form { display: grid; gap: 8px; }
+.owner-payout-actions { align-items: center; display: flex; gap: 12px; margin-bottom: 12px; }
+.owner-payout-actions small { color: #85897d; }
 .payout-history-row { align-items: center; border-bottom: 1px solid #30332b; color: #898d82; display: flex; font-size: 9px; gap: 12px; justify-content: space-between; padding: 9px 2px; }
 .payout-history-row strong { color: #d8dacf; font-weight: 500; }
 .payout-history-row small { color: #aab17c; font-size: 8px; text-transform: capitalize; }

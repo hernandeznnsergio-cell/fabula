@@ -19,7 +19,9 @@ from datetime import date, datetime, timedelta, timezone
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote, urlparse, urlencode
+from urllib.request import Request as UrlRequest, urlopen
+from urllib.error import HTTPError
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
@@ -61,6 +63,11 @@ OWNER_EMAIL = os.environ.get("OWNER_EMAIL", "").strip().casefold()
 PUBLIC_ORIGIN = os.environ.get("PUBLIC_ORIGIN", "").rstrip("/")
 TRUST_PROXY = os.environ.get("TRUST_PROXY") == "1"
 COOKIE_SECURE = os.environ.get("APP_ENV") == "production"
+ADSENSE_CLIENT = os.environ.get("ADSENSE_CLIENT", "").strip()
+ADSENSE_SLOT = os.environ.get("ADSENSE_SLOT", "").strip()
+PAYPAL_CLIENT_ID = os.environ.get("PAYPAL_CLIENT_ID", "").strip()
+PAYPAL_CLIENT_SECRET = os.environ.get("PAYPAL_CLIENT_SECRET", "").strip()
+PAYPAL_ENVIRONMENT = os.environ.get("PAYPAL_ENVIRONMENT", "sandbox").strip().lower()
 
 
 class ApiError(Exception):
@@ -206,8 +213,20 @@ def init_db():
                 period TEXT PRIMARY KEY,
                 finalized_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS creator_payout_accounts (
+                user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                provider TEXT NOT NULL DEFAULT 'paypal',
+                recipient_email TEXT NOT NULL,
+                verified INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL
+            );
             """
         )
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(payouts)").fetchall()}
+        if "provider" not in columns:
+            db.execute("ALTER TABLE payouts ADD COLUMN provider TEXT NOT NULL DEFAULT ''")
+        if "provider_batch_id" not in columns:
+            db.execute("ALTER TABLE payouts ADD COLUMN provider_batch_id TEXT NOT NULL DEFAULT ''")
         clear_sample_stories(db)
 
 
@@ -486,6 +505,10 @@ class Handler(BaseHTTPRequestHandler):
                         OWNER_EMAIL and self.db_owner_exists()
                     ),
                     "genres": sorted(GENRES),
+                    "adsenseClient": ADSENSE_CLIENT,
+                    "adsenseSlot": ADSENSE_SLOT,
+                    "paypalConfigured": bool(PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET),
+                    "paypalEnvironment": PAYPAL_ENVIRONMENT,
                 })
                 return
             if path == "/api/stories":
@@ -659,6 +682,11 @@ class Handler(BaseHTTPRequestHandler):
                    FROM payouts WHERE creator_id = ? AND period = ?""",
                 (user["id"], f"{now.year:04d}-{now.month:02d}"),
             ).fetchone()["amount"]
+            payout_account = db.execute(
+                """SELECT recipient_email, provider, verified
+                   FROM creator_payout_accounts WHERE user_id = ?""",
+                (user["id"],),
+            ).fetchone()
         return {
             "sharePercent": CREATOR_SHARE_PERCENT,
             "stories": [dict(row) for row in rows],
@@ -677,6 +705,7 @@ class Handler(BaseHTTPRequestHandler):
             "creatorEligible": user["role"] == "creator" and agreement is not None
                 and agreement["version"] == CREATOR_RULES_VERSION,
             "owner": user["role"] == "owner",
+            "payoutAccount": dict(payout_account) if payout_account else None,
         }
 
     def do_POST(self):
@@ -705,6 +734,12 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/creator/apply":
                 self.apply_as_creator(body)
+                return
+            if path == "/api/payout/account":
+                self.update_payout_account(body)
+                return
+            if path == "/api/admin/payouts/run":
+                self.run_scheduled_payouts(body)
                 return
             match = re.fullmatch(r"/api/stories/([A-Za-z0-9-]+)/view", path)
             if match:
@@ -890,6 +925,130 @@ class Handler(BaseHTTPRequestHandler):
                 (user["id"], CREATOR_RULES_VERSION, utc_now().isoformat()),
             )
         self.respond(200, {"role": "creator", "message": "¡Ya eres parte del programa! Prepara tu primera historia."})
+
+    def update_payout_account(self, body):
+        user = self.require_user()
+        email = str(body.get("paypalEmail", "")).strip().casefold()
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or len(email) > 254:
+            raise ApiError(400, "Introduce una dirección de PayPal válida.")
+        with DB_LOCK, connect_db() as db:
+            db.execute(
+                """INSERT INTO creator_payout_accounts
+                   (user_id, provider, recipient_email, verified, updated_at)
+                   VALUES (?, 'paypal', ?, 0, ?)
+                   ON CONFLICT(user_id) DO UPDATE SET
+                     provider = 'paypal',
+                     recipient_email = excluded.recipient_email,
+                     verified = 0,
+                     updated_at = excluded.updated_at""",
+                (user["id"], email, utc_now().isoformat()),
+            )
+        self.respond(200, {"configured": True, "provider": "paypal", "recipientEmail": email})
+
+    def paypal_access_token(self):
+        if not PAYPAL_CLIENT_ID or not PAYPAL_CLIENT_SECRET:
+            raise ApiError(503, "Los pagos PayPal no están configurados en el servidor.")
+        if PAYPAL_ENVIRONMENT not in {"sandbox", "live"}:
+            raise ApiError(503, "El entorno de PayPal configurado no es válido.")
+        api_host = "https://api-m.sandbox.paypal.com" if PAYPAL_ENVIRONMENT == "sandbox" else "https://api-m.paypal.com"
+        credentials = base64.b64encode(
+            f"{PAYPAL_CLIENT_ID}:{PAYPAL_CLIENT_SECRET}".encode("utf-8")
+        ).decode("ascii")
+        request = UrlRequest(
+            f"{api_host}/v1/oauth2/token",
+            data=urlencode({"grant_type": "client_credentials"}).encode("ascii"),
+            headers={
+                "Authorization": f"Basic {credentials}",
+                "Accept": "application/json",
+                "Content-Type": "application/x-www-form-urlencoded",
+            },
+            method="POST",
+        )
+        try:
+            with urlopen(request, timeout=20) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            return api_host, payload["access_token"]
+        except HTTPError as error:
+            detail = error.read().decode("utf-8", "replace")[:500]
+            raise ApiError(502, "PayPal rechazó la autenticación.", {"providerDetail": detail}) from error
+        except (OSError, json.JSONDecodeError, KeyError) as error:
+            raise ApiError(502, "No se pudo contactar con PayPal.") from error
+
+    def run_scheduled_payouts(self, body):
+        owner = self.require_owner()
+        if body.get("confirm") is not True:
+            raise ApiError(422, "Confirma la ejecución de pagos reales.")
+        if PAYPAL_ENVIRONMENT != "live":
+            raise ApiError(409, "Los pagos reales están bloqueados mientras PayPal está en modo sandbox.")
+        api_host, token = self.paypal_access_token()
+        with DB_LOCK, connect_db() as db:
+            rows = db.execute(
+                """SELECT payouts.creator_id, payouts.period, payouts.amount_usd,
+                          creator_payout_accounts.recipient_email
+                   FROM payouts JOIN creator_payout_accounts
+                     ON creator_payout_accounts.user_id = payouts.creator_id
+                   WHERE payouts.status = 'scheduled'
+                     AND payouts.amount_usd > 0
+                   ORDER BY payouts.period ASC, payouts.creator_id ASC"""
+            ).fetchall()
+        if not rows:
+            self.respond(200, {"executed": 0, "message": "No hay pagos pendientes para ejecutar."})
+            return
+        items = []
+        payout_ids = []
+        for index, row in enumerate(rows):
+            sender_item_id = f"fabula-{row['period']}-{index + 1}"
+            payout_ids.append((row["creator_id"], row["period"]))
+            items.append({
+                "recipient_type": "EMAIL",
+                "amount": {
+                    "value": f"{float(row['amount_usd']):.2f}",
+                    "currency": "USD",
+                },
+                "receiver": row["recipient_email"],
+                "note": f"Pago Fábula {row['period']} · 40% de participación",
+                "sender_item_id": sender_item_id,
+            })
+        request = UrlRequest(
+            f"{api_host}/v1/payments/payouts",
+            data=json.dumps({
+                "sender_batch_header": {
+                    "sender_batch_id": f"fabula-{secrets.token_hex(8)}",
+                    "email_subject": "Has recibido un pago de Fábula",
+                    "email_message": "Gracias por participar en Fábula.",
+                },
+                "items": items,
+            }).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            with urlopen(request, timeout=30) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            batch_id = payload["batch_header"]["payout_batch_id"]
+        except HTTPError as error:
+            detail = error.read().decode("utf-8", "replace")[:500]
+            raise ApiError(502, "PayPal rechazó el lote de pagos.", {"providerDetail": detail}) from error
+        except (OSError, json.JSONDecodeError, KeyError) as error:
+            raise ApiError(502, "No se pudo crear el lote de pagos en PayPal.") from error
+        with DB_LOCK, connect_db() as db:
+            for creator_id, period in payout_ids:
+                db.execute(
+                    """UPDATE payouts
+                       SET status = 'processing', provider = 'paypal',
+                           provider_batch_id = ?
+                       WHERE creator_id = ? AND period = ?""",
+                    (batch_id, creator_id, period),
+                )
+        self.respond(200, {
+            "executed": len(payout_ids),
+            "providerBatchId": batch_id,
+            "environment": PAYPAL_ENVIRONMENT,
+        })
 
     def record_view(self, story_id):
         user, _ = self.current_user()

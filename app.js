@@ -22,6 +22,8 @@ let authMode = "login";
 let pendingPanel = null;
 let coverData = null;
 const STATIC_DEMO = location.hostname.endsWith(".github.io");
+let adsenseClient = "";
+let adsenseSlot = "";
 
 class ApiError extends Error {
   constructor(message, status, details = {}) {
@@ -119,6 +121,9 @@ async function loadSession() {
     const result = await api("/api/session");
     currentUser = result.user;
     csrfToken = result.csrfToken;
+    adsenseClient = result.adsenseClient || "";
+    adsenseSlot = result.adsenseSlot || "";
+    initAdSense();
     updateIdentity();
   } catch (error) {
     showToast(error.message);
@@ -133,6 +138,28 @@ function updateIdentity() {
   } else {
     button.textContent = "M";
     button.setAttribute("aria-label", "Iniciar sesión");
+  }
+
+  function initAdSense() {
+    if (!adsenseClient || !adsenseSlot) return;
+    if (!document.querySelector('script[data-fabula-adsense]')) {
+      const script = document.createElement("script");
+      script.async = true;
+      script.crossOrigin = "anonymous";
+      script.dataset.fabulaAdsense = "true";
+      script.src = `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(adsenseClient)}`;
+      document.head.append(script);
+    }
+    document.querySelectorAll(".fabula-ad-slot").forEach((slot) => {
+      slot.dataset.adClient = adsenseClient;
+      slot.dataset.adSlot = adsenseSlot;
+      slot.classList.remove("hidden");
+    });
+    try {
+      (window.adsbygoogle = window.adsbygoogle || []).push({});
+    } catch (error) {
+      showToast("El bloque publicitario aún no está disponible.");
+    }
   }
 }
 
@@ -406,6 +433,9 @@ async function loadCreatorPanel() {
       return `<div class="metric-card"><small>${escapeHtml(label)}</small><strong>${escapeHtml(formatted)}</strong></div>`;
     }).join("");
     document.querySelector("#payout-date").textContent = `Próximo día de pago: ${formatDate(data.payoutDate)} · ${data.sharePercent}% de participación`;
+    if (data.payoutAccount) {
+      document.querySelector("#paypal-email").value = data.payoutAccount.recipient_email || "";
+    }
     document.querySelector("#creator-stories").innerHTML = data.stories.length
       ? data.stories.map((story) => `<article class="creator-story-row">
           <div><strong>${escapeHtml(story.title)}</strong><span>${escapeHtml(story.genre)} · ${Number(story.views).toLocaleString("es")} vistas · ${Number(story.likes).toLocaleString("es")} me gusta</span>
@@ -581,6 +611,30 @@ document.querySelector("#logout-button").addEventListener("click", async () => {
 
 document.querySelectorAll(".dashboard-tab").forEach((button) => {
   button.addEventListener("click", () => selectDashboardTab(button.dataset.panel));
+});
+document.querySelector("#payout-account-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const paypalEmail = document.querySelector("#paypal-email").value.trim();
+  try {
+    await api("/api/payout/account", { method: "POST", body: { paypalEmail } });
+    showToast("Dirección de cobro PayPal guardada. Requiere verificación externa.");
+  } catch (error) {
+    showToast(error.message);
+  }
+});
+document.querySelector("#run-payouts").addEventListener("click", async () => {
+  if (!window.confirm("Ejecutar pagos reales pendientes con PayPal? Esta acción transfiere dinero.")) return;
+  try {
+    const result = await api("/api/admin/payouts/run", {
+      method: "POST",
+      body: { confirm: true },
+    });
+    showToast(result.executed
+      ? `Lote creado: ${result.executed} pagos procesándose.`
+      : "No hay pagos pendientes.");
+  } catch (error) {
+    showToast(error.message);
+  }
 });
 document.querySelector("#apply-creator").addEventListener("click", async () => {
   if (!document.querySelector("#accept-creator-rules").checked) {
