@@ -13,7 +13,7 @@ Visitors can register with a 12+ character password. To become a creator, they m
 
 ## Deploy to Render
 
-The `render.yaml` Blueprint configures one Python web service, HTTPS-only session cookies, trusted proxy headers, and a persistent disk for the SQLite database and uploaded media. A persistent disk requires a paid Render web-service plan; do not switch this service to an ephemeral/free filesystem because user data and uploads would be lost on restart.
+The `render.yaml` Blueprint configures one free Python web service and HTTPS-only session cookies. It uses temporary local storage, so the SQLite database and uploaded media can be lost when the service restarts or redeploys. Free web services may also sleep when inactive.
 
 1. Push this project to a Git repository and create a new Blueprint in Render from that repository.
 2. Set `OWNER_EMAIL` when Render prompts for the unsynced environment variable. Keep `.env` and the local `data/` and `uploads/` directories out of Git.
