@@ -21,6 +21,7 @@ let detailStoryId = null;
 let authMode = "login";
 let pendingPanel = null;
 let coverData = null;
+const STATIC_DEMO = location.hostname.endsWith(".github.io");
 
 class ApiError extends Error {
   constructor(message, status, details = {}) {
@@ -90,6 +91,12 @@ function normalizeStory(story, index) {
 }
 
 async function loadStories() {
+  if (STATIC_DEMO) {
+    stories = [];
+    renderStories();
+    renderKeywords();
+    return;
+  }
   try {
     const result = await api("/api/stories");
     stories = result.stories.map(normalizeStory);
@@ -101,6 +108,13 @@ async function loadStories() {
 }
 
 async function loadSession() {
+  if (STATIC_DEMO) {
+    currentUser = null;
+    csrfToken = null;
+    updateIdentity();
+    document.querySelector("#static-demo-note").hidden = false;
+    return;
+  }
   try {
     const result = await api("/api/session");
     currentUser = result.user;
@@ -224,6 +238,10 @@ function showAuth(mode = "login", afterLogin = null) {
 }
 
 function requestLogin(action) {
+  if (STATIC_DEMO) {
+    showToast("Esta vista pública es estática. Registro, pagos y cargas estarán disponibles con un servidor.");
+    return false;
+  }
   if (!currentUser) {
     showAuth("login", action);
     return false;
